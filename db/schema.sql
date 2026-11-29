@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict bXkDyct6HKMCMT1RR7CShbuQuKLw4S0fcSaHwAc5xJpc77s1p7FOf7WsBfO7cvj
+\restrict TSvhLlMfbQcFrwygTofcVeAqcvgSY0Eg0cGZncZes3C2axg92KiG5OP87VJ3wG0
 
 -- Dumped from database version 14.25 (Debian 14.25-1.pgdg13+1)
 -- Dumped by pg_dump version 14.25 (Debian 14.25-1.pgdg13+1)
@@ -1680,6 +1680,222 @@ CREATE VIEW public.base_epigenome_replicates AS
 ALTER TABLE public.base_epigenome_replicates OWNER TO "ensreg-usr";
 
 --
+-- Name: horse_experiment_replicates; Type: VIEW; Schema: public; Owner: ensreg-usr
+--
+
+CREATE VIEW public.horse_experiment_replicates AS
+ WITH eligible AS (
+         SELECT DISTINCT curated_experiment_metadata.experiment_id,
+            curated_experiment_metadata.assembly_id,
+            curated_experiment_metadata.experiment_type,
+            curated_experiment_metadata.experiment_target
+           FROM public.curated_experiment_metadata
+          WHERE (curated_experiment_metadata.species_name = 'Equus caballus'::text)
+        )
+ SELECT DISTINCT m.species_name,
+    m.assembly_name,
+    m.assembly_id,
+    m.epigenome_id,
+    m.epigenome_name,
+    m.experiment_id,
+    e.experiment_type,
+    e.experiment_target,
+    m.replicate_set_id,
+    m.replicate_id,
+    m.biosample_id,
+    m.replicate_accession,
+    m.biosample_accession,
+    replace((m.biomaterial_type)::text, '_'::text, ' '::text) AS material,
+    m.biosample_term AS term,
+    concat_ws('_'::text, m.ontology_type, m.curie) AS term_ontology,
+    (m.sex)::text AS sex,
+    COALESCE(m.life_stage_term, 'unknown'::text) AS life_stage,
+        CASE
+            WHEN (m.thermal_time IS NOT NULL) THEN round(m.thermal_time, 2)
+            ELSE lower(COALESCE(m.age_at_collection, m.age))
+        END AS age_min,
+        CASE
+            WHEN (m.thermal_time IS NOT NULL) THEN round(m.thermal_time, 2)
+            ELSE upper(COALESCE(m.age_at_collection, m.age))
+        END AS age_max,
+        CASE
+            WHEN (m.thermal_time IS NOT NULL) THEN 'thermal time'::text
+            WHEN (m.age_at_collection IS NOT NULL) THEN (m.age_at_collection_unit)::text
+            ELSE (m.age_unit)::text
+        END AS age_unit,
+    m.organ_slims,
+    m.system_slims
+   FROM (public.experiment_metadata m
+     JOIN eligible e USING (experiment_id, assembly_id))
+  WHERE ((m.species_name = 'Equus caballus'::text) AND (m.replicate_set_type = 'signal'::text) AND (m.biosample_id IS NOT NULL));
+
+
+ALTER TABLE public.horse_experiment_replicates OWNER TO "ensreg-usr";
+
+--
+-- Name: base_epigenome_replicates_with_pooled_horse_metadata; Type: VIEW; Schema: public; Owner: ensreg-usr
+--
+
+CREATE VIEW public.base_epigenome_replicates_with_pooled_horse_metadata AS
+ WITH horse_samples AS (
+         SELECT r.species_name,
+            r.assembly_name,
+            r.assembly_id,
+            r.epigenome_id,
+            r.epigenome_name,
+            r.experiment_id,
+            r.experiment_type,
+            r.experiment_target,
+            r.replicate_set_id,
+            r.replicate_id,
+            r.biosample_id,
+            r.replicate_accession,
+            r.biosample_accession,
+            r.material,
+            r.term,
+            r.term_ontology,
+            r.sex,
+            r.life_stage,
+            r.age_min,
+            r.age_max,
+            r.age_unit,
+            r.organ_slims,
+            r.system_slims,
+                CASE
+                    WHEN (r.material = 'primary tissue'::text) THEN lower(r.term)
+                    ELSE r.term
+                END AS display_term,
+                CASE
+                    WHEN (r.age_min = r.age_max) THEN (trim_scale(r.age_min))::text
+                    ELSE (((trim_scale(r.age_min))::text || '-'::text) || (trim_scale(r.age_max))::text)
+                END AS sample_age,
+                CASE
+                    WHEN ((r.age_unit = 'day'::text) AND (r.life_stage = ANY (ARRAY['embryo'::text, 'embryonic'::text]))) THEN 'days post fertilisation'::text
+                    ELSE r.age_unit
+                END AS display_age_unit,
+            COALESCE(rs.replicate_set_accession, r.replicate_accession) AS data_source
+           FROM (public.horse_experiment_replicates r
+             JOIN public.replicate_set_data_source rs USING (replicate_set_id))
+        ), horse_labels AS (
+         SELECT s.species_name,
+            s.assembly_name,
+            s.assembly_id,
+            s.epigenome_id,
+            s.epigenome_name,
+            s.experiment_id,
+            s.experiment_type,
+            s.experiment_target,
+            s.replicate_set_id,
+            s.replicate_id,
+            s.biosample_id,
+            s.replicate_accession,
+            s.biosample_accession,
+            s.material,
+            s.term,
+            s.term_ontology,
+            s.sex,
+            s.life_stage,
+            s.age_min,
+            s.age_max,
+            s.age_unit,
+            s.organ_slims,
+            s.system_slims,
+            s.display_term,
+            s.sample_age,
+            s.display_age_unit,
+            s.data_source,
+                CASE
+                    WHEN ((s.display_age_unit = ANY (ARRAY['day'::text, 'week'::text, 'month'::text, 'year'::text])) AND ((s.age_min <> (1)::numeric) OR (s.age_max <> (1)::numeric))) THEN (s.display_age_unit || 's'::text)
+                    ELSE s.display_age_unit
+                END AS modified_age_unit,
+            ((s.sample_age || ' '::text) ||
+                CASE s.display_age_unit
+                    WHEN 'days post fertilisation'::text THEN 'dpf'::text
+                    WHEN 'year'::text THEN 'y'::text
+                    WHEN 'month'::text THEN 'mo'::text
+                    WHEN 'week'::text THEN 'w'::text
+                    WHEN 'day'::text THEN 'd'::text
+                    WHEN 'thermal time'::text THEN 'tt'::text
+                    ELSE s.display_age_unit
+                END) AS short_age
+           FROM horse_samples s
+        )
+ SELECT b.species_name,
+    b.assembly_name,
+    b.base_epigenome_id,
+    b.material,
+    b.term,
+    b.term_for_label,
+    b.term_ontology,
+    b.sex,
+    b.sex_for_label,
+    b.life_stage,
+    b.life_stage_for_label,
+    b.age_value,
+    b.age_unit,
+    b.modified_age_unit,
+    b.extended_age,
+    b.short_age,
+    b.age_for_label,
+    b.experiment_type,
+    b.experiment_target,
+    b.biosample_accession,
+    b.data_source,
+    NULL::uuid AS experiment_id,
+    NULL::uuid AS replicate_id,
+    NULL::uuid AS biosample_id,
+    NULL::uuid AS assembly_id
+   FROM public.base_epigenome_replicates b
+  WHERE (b.species_name <> 'Equus caballus'::text)
+UNION ALL
+ SELECT h.species_name,
+    h.assembly_name,
+    h.epigenome_id AS base_epigenome_id,
+    h.material,
+    h.display_term AS term,
+    NULLIF(h.display_term, 'embryo'::text) AS term_for_label,
+    NULLIF(h.term_ontology, ''::text) AS term_ontology,
+    h.sex,
+        CASE h.sex
+            WHEN 'female'::text THEN 'f'::text
+            WHEN 'male'::text THEN 'm'::text
+            ELSE NULL::text
+        END AS sex_for_label,
+    h.life_stage,
+        CASE
+            WHEN ((h.display_term = 'embryo'::text) AND (h.sex = ANY (ARRAY['unknown'::text, 'phenotypic'::text]))) THEN h.life_stage
+            ELSE NULL::text
+        END AS life_stage_for_label,
+        CASE
+            WHEN (h.age_min = h.age_max) THEN h.sample_age
+            ELSE NULL::text
+        END AS age_value,
+    h.age_unit,
+    h.modified_age_unit,
+    ((h.sample_age || ' '::text) || h.modified_age_unit) AS extended_age,
+    h.short_age,
+    h.short_age AS age_for_label,
+    h.experiment_type,
+    h.experiment_target,
+    h.biosample_accession,
+    h.data_source,
+    h.experiment_id,
+    h.replicate_id,
+    h.biosample_id,
+    h.assembly_id
+   FROM horse_labels h;
+
+
+ALTER TABLE public.base_epigenome_replicates_with_pooled_horse_metadata OWNER TO "ensreg-usr";
+
+--
+-- Name: VIEW base_epigenome_replicates_with_pooled_horse_metadata; Type: COMMENT; Schema: public; Owner: ensreg-usr
+--
+
+COMMENT ON VIEW public.base_epigenome_replicates_with_pooled_horse_metadata IS 'Legacy non-horse rows plus horse rows at experiment, assembly, replicate and biosample grain. Horse term and age describe each biosample.';
+
+
+--
 -- Name: biosample_biological_group; Type: VIEW; Schema: public; Owner: ensreg-usr
 --
 
@@ -1731,6 +1947,14 @@ CREATE VIEW public.biosample_biological_group AS
                     END
                     WHEN 'primary tissue'::text THEN
                     CASE
+                        WHEN ((metadata.species_name = 'Equus caballus'::text) AND (lower(metadata.term) = ANY (ARRAY['adipose tissue'::text, 'subcutaneous abdominal adipose tissue'::text]))) THEN 'adipose tissue'::text
+                        WHEN ((metadata.species_name = 'Equus caballus'::text) AND (lower(metadata.term) = 'parietal cortex'::text)) THEN 'brain and nervous system'::text
+                        WHEN ((metadata.species_name = 'Equus caballus'::text) AND (lower(metadata.term) = ANY (ARRAY['left ovary'::text, 'left testis'::text, 'ovary'::text, 'right ovary'::text]))) THEN 'gonad'::text
+                        WHEN ((metadata.species_name = 'Equus caballus'::text) AND (lower(metadata.term) = 'heart left ventricle'::text)) THEN 'heart'::text
+                        WHEN ((metadata.species_name = 'Equus caballus'::text) AND (lower(metadata.term) = ANY (ARRAY['hoof lamina'::text, 'lamina'::text]))) THEN 'hoof'::text
+                        WHEN ((metadata.species_name = 'Equus caballus'::text) AND (lower(metadata.term) = ANY (ARRAY['liver'::text, 'liver left lateral lobe'::text]))) THEN 'liver'::text
+                        WHEN ((metadata.species_name = 'Equus caballus'::text) AND (lower(metadata.term) = ANY (ARRAY['left lung'::text, 'lung'::text]))) THEN 'lung'::text
+                        WHEN ((metadata.species_name = 'Equus caballus'::text) AND (lower(metadata.term) = ANY (ARRAY['longissimus muscle'::text, 'longissimus thoracis muscle'::text]))) THEN 'musculature'::text
                         WHEN (metadata.term = ANY (ARRAY['adipose tissue'::text, 'brown adipose tissue'::text, 'subcutaneous adipose tissue'::text])) THEN 'adipose tissue'::text
                         WHEN (metadata.term = 'adrenal gland'::text) THEN 'adrenal gland'::text
                         WHEN (metadata.term = 'bone marrow'::text) THEN 'blood and myeloid'::text
@@ -1804,6 +2028,7 @@ CREATE VIEW public.biosample_sample_type AS
                     END
                     WHEN 'primary tissue'::text THEN
                     CASE
+                        WHEN ((metadata.species_name = 'Equus caballus'::text) AND (lower(metadata.term) = ANY (ARRAY['adipose tissue'::text, 'heart left ventricle'::text, 'hoof lamina'::text, 'lamina'::text, 'left lung'::text, 'left ovary'::text, 'left testis'::text, 'liver'::text, 'liver left lateral lobe'::text, 'longissimus muscle'::text, 'longissimus thoracis muscle'::text, 'lung'::text, 'ovary'::text, 'parietal cortex'::text, 'right ovary'::text, 'subcutaneous abdominal adipose tissue'::text]))) THEN 'primary tissue'::text
                         WHEN (metadata.term = ANY (ARRAY['Peyer''s patch'::text, 'adipose tissue'::text, 'adrenal gland'::text, 'ascending aorta'::text, 'body of pancreas'::text, 'bone marrow'::text, 'brain'::text, 'breast epithelium'::text, 'brown adipose tissue'::text, 'cerebellum'::text, 'cortex'::text, 'cortical plate'::text, 'embryo'::text, 'embryonic facial prominence'::text, 'esophagus muscularis mucosa'::text, 'esophagus squamous epithelium'::text, 'fast muscle tissue'::text, 'forebrain'::text, 'frontal cortex'::text, 'gastrocnemius medialis'::text, 'gastroesophageal sphincter'::text, 'gill filament'::text, 'gluteus medius'::text, 'gonad'::text, 'heart'::text, 'heart left ventricle'::text, 'hindbrain'::text, 'hindlimb muscle'::text, 'hypothalamus'::text, 'ileum'::text, 'immature gonad'::text, 'intestine'::text, 'kidney'::text, 'large intestine'::text, 'left lung lobe'::text, 'limb'::text, 'liver'::text, 'lobe of liver'::text, 'longissimus dorsi muscle'::text, 'lung'::text, 'mesonephros'::text, 'midbrain'::text, 'muscle of leg'::text, 'muscle of trunk'::text, 'neural tube'::text, 'olfactory bulb'::text, 'placenta'::text, 'prostate gland'::text, 'psoas muscle'::text, 'right atrium auricular region'::text, 'right lobe of liver'::text, 'sigmoid colon'::text, 'skeletal muscle tissue'::text, 'skin of back'::text, 'skin of body'::text, 'small intestine'::text, 'spleen'::text, 'stomach'::text, 'subcutaneous adipose tissue'::text, 'testis'::text, 'thoracic aorta'::text, 'thymus'::text, 'thyroid gland'::text, 'tibial artery'::text, 'tibial nerve'::text, 'trachea'::text, 'transverse colon'::text, 'upper lobe of left lung'::text, 'uterus'::text, 'vagina'::text])) THEN 'primary tissue'::text
                         ELSE NULL::text
                     END
@@ -1829,6 +2054,14 @@ ALTER TABLE public.biosample_sample_type OWNER TO "ensreg-usr";
 CREATE VIEW public.biosample_term_group AS
  SELECT DISTINCT curated_experiment_metadata.epigenome_id,
         CASE
+            WHEN ((curated_experiment_metadata.species_name = 'Equus caballus'::text) AND (lower(curated_experiment_metadata.material) = 'primary tissue'::text) AND (lower(curated_experiment_metadata.term) = ANY (ARRAY['adipose tissue'::text, 'subcutaneous abdominal adipose tissue'::text]))) THEN 'adipose'::text
+            WHEN ((curated_experiment_metadata.species_name = 'Equus caballus'::text) AND (lower(curated_experiment_metadata.material) = 'primary tissue'::text) AND (lower(curated_experiment_metadata.term) = 'parietal cortex'::text)) THEN 'brain'::text
+            WHEN ((curated_experiment_metadata.species_name = 'Equus caballus'::text) AND (lower(curated_experiment_metadata.material) = 'primary tissue'::text) AND (lower(curated_experiment_metadata.term) = ANY (ARRAY['left ovary'::text, 'left testis'::text, 'ovary'::text, 'right ovary'::text]))) THEN 'gonad'::text
+            WHEN ((curated_experiment_metadata.species_name = 'Equus caballus'::text) AND (lower(curated_experiment_metadata.material) = 'primary tissue'::text) AND (lower(curated_experiment_metadata.term) = 'heart left ventricle'::text)) THEN 'heart'::text
+            WHEN ((curated_experiment_metadata.species_name = 'Equus caballus'::text) AND (lower(curated_experiment_metadata.material) = 'primary tissue'::text) AND (lower(curated_experiment_metadata.term) = ANY (ARRAY['hoof lamina'::text, 'lamina'::text]))) THEN 'hoof'::text
+            WHEN ((curated_experiment_metadata.species_name = 'Equus caballus'::text) AND (lower(curated_experiment_metadata.material) = 'primary tissue'::text) AND (lower(curated_experiment_metadata.term) = ANY (ARRAY['liver'::text, 'liver left lateral lobe'::text]))) THEN 'liver'::text
+            WHEN ((curated_experiment_metadata.species_name = 'Equus caballus'::text) AND (lower(curated_experiment_metadata.material) = 'primary tissue'::text) AND (lower(curated_experiment_metadata.term) = ANY (ARRAY['left lung'::text, 'lung'::text]))) THEN 'lung'::text
+            WHEN ((curated_experiment_metadata.species_name = 'Equus caballus'::text) AND (lower(curated_experiment_metadata.material) = 'primary tissue'::text) AND (lower(curated_experiment_metadata.term) = ANY (ARRAY['longissimus muscle'::text, 'longissimus thoracis muscle'::text]))) THEN 'muscle'::text
             WHEN ((curated_experiment_metadata.term ~~* '%terus%'::text) OR (array_to_string(curated_experiment_metadata.organ_slims, ','::text) ~~* ANY (ARRAY['%prostate%'::text, '%vagina%'::text]))) THEN 'reproductive'::text
             WHEN (array_to_string(curated_experiment_metadata.organ_slims, ','::text) ~~* '%connective tissue%'::text) THEN 'connective tissue'::text
             WHEN ((array_to_string(curated_experiment_metadata.organ_slims, ','::text) ~~* '%blood%'::text) OR (array_to_string(curated_experiment_metadata.cell_slims, ','::text) ~~* '%B cell%'::text) OR ((array_to_string(curated_experiment_metadata.cell_slims, ','::text) ~~* '%hematopoietic%'::text) AND (curated_experiment_metadata.term !~~* '%bone marrow%'::text))) THEN 'blood'::text
@@ -1996,10 +2229,14 @@ CREATE VIEW public.base_epigenomes AS
     metadata_epig_with_ids.epigenome_id AS id,
     lower(array_to_string(metadata_epig_with_ids.material, ', '::text)) AS material,
     metadata_epig_with_ids.epigenome_name,
-    metadata_epig_with_ids.term,
         CASE
-            WHEN (metadata_epig_with_ids.term <> 'embryo'::text) THEN metadata_epig_with_ids.term
-            ELSE NULL::text
+            WHEN (lower(array_to_string(metadata_epig_with_ids.material, ', '::text)) = 'primary tissue'::text) THEN lower(metadata_epig_with_ids.term)
+            ELSE metadata_epig_with_ids.term
+        END AS term,
+        CASE
+            WHEN (metadata_epig_with_ids.term = 'embryo'::text) THEN NULL::text
+            WHEN (lower(array_to_string(metadata_epig_with_ids.material, ', '::text)) = 'primary tissue'::text) THEN lower(metadata_epig_with_ids.term)
+            ELSE metadata_epig_with_ids.term
         END AS term_for_label,
     metadata_epig_with_ids.term_ontology,
     array_to_string(metadata_epig_with_ids.sex, ', '::text) AS sex,
@@ -2061,6 +2298,189 @@ CREATE VIEW public.base_epigenomes_flat_payload AS
 ALTER TABLE public.base_epigenomes_flat_payload OWNER TO "ensreg-usr";
 
 --
+-- Name: base_epigenomes_with_pooled_horse_metadata; Type: VIEW; Schema: public; Owner: ensreg-usr
+--
+
+CREATE VIEW public.base_epigenomes_with_pooled_horse_metadata AS
+ WITH horse_members AS MATERIALIZED (
+         SELECT DISTINCT horse_experiment_replicates.species_name,
+            horse_experiment_replicates.assembly_name,
+            horse_experiment_replicates.assembly_id,
+            horse_experiment_replicates.epigenome_id,
+            horse_experiment_replicates.epigenome_name,
+            horse_experiment_replicates.biosample_id,
+            horse_experiment_replicates.material,
+            lower(horse_experiment_replicates.term) AS term,
+            NULLIF(horse_experiment_replicates.term_ontology, ''::text) AS term_ontology,
+            horse_experiment_replicates.sex,
+            horse_experiment_replicates.life_stage,
+            horse_experiment_replicates.age_min,
+            horse_experiment_replicates.age_max,
+            horse_experiment_replicates.age_unit,
+            horse_experiment_replicates.organ_slims,
+            horse_experiment_replicates.system_slims
+           FROM public.horse_experiment_replicates
+        ), horse_pools AS (
+         SELECT horse_members.species_name,
+            horse_members.assembly_name,
+            horse_members.assembly_id,
+            horse_members.epigenome_id,
+            horse_members.epigenome_name,
+            string_agg(DISTINCT horse_members.material, ', '::text ORDER BY horse_members.material) AS material,
+                CASE
+                    WHEN (count(DISTINCT ROW(horse_members.term, horse_members.term_ontology)) = 1) THEN min(horse_members.term)
+                    WHEN ((array_agg(DISTINCT horse_members.term_ontology ORDER BY horse_members.term_ontology) = ARRAY['UBERON_0002118'::text, 'UBERON_0002119'::text]) AND (array_agg(DISTINCT horse_members.term ORDER BY horse_members.term) = ARRAY['left ovary'::text, 'right ovary'::text])) THEN 'ovary'::text
+                    ELSE NULL::text
+                END AS term,
+                CASE
+                    WHEN (count(DISTINCT ROW(horse_members.term, horse_members.term_ontology)) = 1) THEN min(horse_members.term_ontology)
+                    WHEN ((array_agg(DISTINCT horse_members.term_ontology ORDER BY horse_members.term_ontology) = ARRAY['UBERON_0002118'::text, 'UBERON_0002119'::text]) AND (array_agg(DISTINCT horse_members.term ORDER BY horse_members.term) = ARRAY['left ovary'::text, 'right ovary'::text])) THEN 'UBERON_0000992'::text
+                    ELSE NULL::text
+                END AS term_ontology,
+            string_agg(DISTINCT horse_members.sex, ', '::text ORDER BY horse_members.sex) AS sex,
+            string_agg(DISTINCT horse_members.life_stage, ', '::text ORDER BY horse_members.life_stage) AS life_stage,
+                CASE
+                    WHEN ((count(DISTINCT horse_members.age_unit) = 1) AND bool_and(((horse_members.age_min IS NOT NULL) AND (horse_members.age_max IS NOT NULL) AND (horse_members.age_unit IS NOT NULL)))) THEN trim_scale(min(horse_members.age_min))
+                    ELSE NULL::numeric
+                END AS age_min,
+            trim_scale(max(horse_members.age_max)) AS age_max,
+            min(horse_members.age_unit) AS age_unit,
+            bool_or((horse_members.organ_slims IS NOT NULL)) AS has_organs,
+            bool_or((horse_members.system_slims IS NOT NULL)) AS has_systems
+           FROM horse_members
+          GROUP BY horse_members.species_name, horse_members.assembly_name, horse_members.assembly_id, horse_members.epigenome_id, horse_members.epigenome_name
+        ), horse_display AS (
+         SELECT p.species_name,
+            p.assembly_name,
+            p.assembly_id,
+            p.epigenome_id,
+            p.epigenome_name,
+            p.material,
+            p.term,
+            p.term_ontology,
+            p.sex,
+            p.life_stage,
+            p.age_min,
+            p.age_max,
+            p.age_unit,
+            p.has_organs,
+            p.has_systems,
+                CASE
+                    WHEN (p.age_min = p.age_max) THEN (p.age_min)::text
+                    ELSE (((p.age_min)::text || '-'::text) || (p.age_max)::text)
+                END AS age_value,
+                CASE p.age_unit
+                    WHEN 'year'::text THEN 'y'::text
+                    WHEN 'month'::text THEN 'mo'::text
+                    WHEN 'week'::text THEN 'w'::text
+                    WHEN 'day'::text THEN 'd'::text
+                    WHEN 'thermal time'::text THEN 'tt'::text
+                    ELSE p.age_unit
+                END AS age_suffix
+           FROM horse_pools p
+        )
+ SELECT b.species_name,
+    b.assembly_name,
+    b.id,
+    b.material,
+    b.epigenome_name,
+    b.term,
+    b.term_for_label,
+    b.term_ontology,
+    b.sex,
+    b.sex_for_label,
+    b.life_stage,
+    b.life_stage_for_label,
+    b.extended_age,
+    b.age,
+    b.age_for_label,
+    b.organs,
+    b.systems,
+    b.tissue_group,
+    b.biological_group,
+    b.sample_type
+   FROM public.base_epigenomes b
+  WHERE (b.species_name <> 'Equus caballus'::text)
+UNION ALL
+ SELECT h.species_name,
+    h.assembly_name,
+    h.epigenome_id AS id,
+    h.material,
+    h.epigenome_name,
+    h.term,
+    NULLIF(h.term, 'embryo'::text) AS term_for_label,
+    h.term_ontology,
+    h.sex,
+        CASE h.sex
+            WHEN 'female'::text THEN 'f'::text
+            WHEN 'male'::text THEN 'm'::text
+            ELSE NULL::text
+        END AS sex_for_label,
+    h.life_stage,
+        CASE
+            WHEN ((h.term = 'embryo'::text) AND (h.sex = ANY (ARRAY['phenotypic'::text, 'unknown'::text]))) THEN h.life_stage
+            ELSE NULL::text
+        END AS life_stage_for_label,
+    ((h.age_value || ' '::text) ||
+        CASE
+            WHEN ((h.age_unit = ANY (ARRAY['year'::text, 'month'::text, 'week'::text, 'day'::text])) AND ((h.age_min <> (1)::numeric) OR (h.age_max <> (1)::numeric))) THEN (h.age_unit || 's'::text)
+            ELSE h.age_unit
+        END) AS extended_age,
+    ((h.age_value || ' '::text) || h.age_suffix) AS age,
+    ((h.age_value || ' '::text) || h.age_suffix) AS age_for_label,
+        CASE
+            WHEN h.has_organs THEN ARRAY( SELECT DISTINCT organ.slim
+               FROM (horse_members m
+                 CROSS JOIN LATERAL unnest(m.organ_slims) organ(slim))
+              WHERE ((m.epigenome_id = h.epigenome_id) AND (m.assembly_id = h.assembly_id))
+              ORDER BY organ.slim)
+            ELSE NULL::text[]
+        END AS organs,
+        CASE
+            WHEN h.has_systems THEN ARRAY( SELECT DISTINCT system.slim
+               FROM (horse_members m
+                 CROSS JOIN LATERAL unnest(m.system_slims) system(slim))
+              WHERE ((m.epigenome_id = h.epigenome_id) AND (m.assembly_id = h.assembly_id))
+              ORDER BY system.slim)
+            ELSE NULL::text[]
+        END AS systems,
+    COALESCE(t.term_group, h.term) AS tissue_group,
+    bg.biological_group,
+    COALESCE(st.sample_type,
+        CASE
+            WHEN (h.material = 'primary tissue'::text) THEN h.material
+            ELSE NULL::text
+        END) AS sample_type
+   FROM (((horse_display h
+     LEFT JOIN LATERAL ( SELECT min(biosample_term_group.term_group) AS term_group
+           FROM public.biosample_term_group
+          WHERE (biosample_term_group.epigenome_id = h.epigenome_id)
+         HAVING (count(DISTINCT biosample_term_group.term_group) = 1)) t ON (true))
+     LEFT JOIN public.biosample_biological_group bg USING (epigenome_id))
+     LEFT JOIN public.biosample_sample_type st USING (epigenome_id));
+
+
+ALTER TABLE public.base_epigenomes_with_pooled_horse_metadata OWNER TO "ensreg-usr";
+
+--
+-- Name: base_epigenomes_flat_payload_with_pooled_horse_metadata; Type: VIEW; Schema: public; Owner: ensreg-usr
+--
+
+CREATE VIEW public.base_epigenomes_flat_payload_with_pooled_horse_metadata AS
+ WITH species AS (
+         SELECT DISTINCT base_epigenomes.species_name
+           FROM public.base_epigenomes_with_pooled_horse_metadata base_epigenomes
+        )
+ SELECT json_agg(json_build_object('species_name', species.species_name, 'base_epigenomes', ( SELECT json_agg(json_build_object('species_name', base_epigenomes.species_name, 'assembly_name', base_epigenomes.assembly_name, 'id', base_epigenomes.id, 'material', base_epigenomes.material, 'term', base_epigenomes.term, 'sex', base_epigenomes.sex, 'life_stage', base_epigenomes.life_stage, 'age', base_epigenomes.age_for_label, 'organs', base_epigenomes.organs, 'systems', base_epigenomes.systems, 'tissue_group', base_epigenomes.tissue_group, 'biological_group', base_epigenomes.biological_group, 'sample_type', base_epigenomes.sample_type)) AS json_agg
+           FROM public.base_epigenomes_with_pooled_horse_metadata base_epigenomes
+          WHERE (base_epigenomes.species_name = species.species_name)
+          GROUP BY base_epigenomes.species_name))) AS json_agg
+   FROM species;
+
+
+ALTER TABLE public.base_epigenomes_flat_payload_with_pooled_horse_metadata OWNER TO "ensreg-usr";
+
+--
 -- Name: base_epigenomes_payload; Type: VIEW; Schema: public; Owner: ensreg-usr
 --
 
@@ -2095,6 +2515,42 @@ CREATE VIEW public.base_epigenomes_payload AS
 
 
 ALTER TABLE public.base_epigenomes_payload OWNER TO "ensreg-usr";
+
+--
+-- Name: base_epigenomes_payload_with_pooled_horse_metadata; Type: VIEW; Schema: public; Owner: ensreg-usr
+--
+
+CREATE VIEW public.base_epigenomes_payload_with_pooled_horse_metadata AS
+ WITH base_epigenome_objects AS (
+         SELECT base_epigenomes.species_name,
+            base_epigenomes.id,
+            json_build_object('id', base_epigenomes.id, 'material', base_epigenomes.material, 'term', json_build_object('value', base_epigenomes.term, 'ontology', json_build_object('curie', replace(base_epigenomes.term_ontology, '_'::text, ':'::text), 'url', concat('https://purl.obolibrary.org/obo/', base_epigenomes.term_ontology))), 'sex', base_epigenomes.sex, 'life_stage', json_build_object('value', base_epigenomes.life_stage, 'rank', NULL::integer), 'age',
+                CASE
+                    WHEN (base_epigenomes.age_for_label IS NULL) THEN NULL::json
+                    ELSE json_build_object('value', base_epigenomes.age_for_label, 'description', base_epigenomes.extended_age, 'rank', NULL::integer)
+                END, 'organs',
+                CASE
+                    WHEN (base_epigenomes.organs IS NULL) THEN NULL::json
+                    ELSE COALESCE(( SELECT json_agg(json_build_object('value', organ.value, 'ontology', json_build_object('curie', NULL::text, 'url', NULL::text)) ORDER BY organ.value) AS json_agg
+                       FROM unnest(base_epigenomes.organs) organ(value)), '[]'::json)
+                END, 'systems',
+                CASE
+                    WHEN (base_epigenomes.systems IS NULL) THEN NULL::json
+                    ELSE COALESCE(( SELECT json_agg(json_build_object('value', system.value, 'ontology', json_build_object('curie', NULL::text, 'url', NULL::text)) ORDER BY system.value) AS json_agg
+                       FROM unnest(base_epigenomes.systems) system(value)), '[]'::json)
+                END, 'tissue_group', json_build_object('value', base_epigenomes.tissue_group, 'ontology', json_build_object('curie', NULL::text, 'url', NULL::text)), 'biological_group', json_build_object('value', base_epigenomes.biological_group, 'ontology', json_build_object('curie', NULL::text, 'url', NULL::text)), 'sample_type', json_build_object('value', base_epigenomes.sample_type, 'ontology', json_build_object('curie', NULL::text, 'url', NULL::text))) AS base_epigenome
+           FROM public.base_epigenomes_with_pooled_horse_metadata base_epigenomes
+        ), species_base_epigenomes AS (
+         SELECT base_epigenome_objects.species_name,
+            json_agg(base_epigenome_objects.base_epigenome ORDER BY base_epigenome_objects.id) AS base_epigenomes
+           FROM base_epigenome_objects
+          GROUP BY base_epigenome_objects.species_name
+        )
+ SELECT json_agg(json_build_object('species_name', species_base_epigenomes.species_name, 'base_epigenomes', species_base_epigenomes.base_epigenomes) ORDER BY species_base_epigenomes.species_name) AS json_agg
+   FROM species_base_epigenomes;
+
+
+ALTER TABLE public.base_epigenomes_payload_with_pooled_horse_metadata OWNER TO "ensreg-usr";
 
 --
 -- Name: curated_experiment_analysis_files; Type: VIEW; Schema: public; Owner: ensreg-usr
@@ -2235,6 +2691,130 @@ CREATE VIEW public.base_epigenomes_replicates_and_files AS
 
 
 ALTER TABLE public.base_epigenomes_replicates_and_files OWNER TO "ensreg-usr";
+
+--
+-- Name: base_epigenomes_replicates_and_files_with_pooled_horse_metadata; Type: VIEW; Schema: public; Owner: ensreg-usr
+--
+
+CREATE VIEW public.base_epigenomes_replicates_and_files_with_pooled_horse_metadata AS
+ WITH horse_replicates AS MATERIALIZED (
+         SELECT base_epigenome_replicates_with_pooled_horse_metadata.species_name,
+            base_epigenome_replicates_with_pooled_horse_metadata.assembly_name,
+            base_epigenome_replicates_with_pooled_horse_metadata.base_epigenome_id,
+            base_epigenome_replicates_with_pooled_horse_metadata.material,
+            base_epigenome_replicates_with_pooled_horse_metadata.term,
+            base_epigenome_replicates_with_pooled_horse_metadata.term_for_label,
+            base_epigenome_replicates_with_pooled_horse_metadata.term_ontology,
+            base_epigenome_replicates_with_pooled_horse_metadata.sex,
+            base_epigenome_replicates_with_pooled_horse_metadata.sex_for_label,
+            base_epigenome_replicates_with_pooled_horse_metadata.life_stage,
+            base_epigenome_replicates_with_pooled_horse_metadata.life_stage_for_label,
+            base_epigenome_replicates_with_pooled_horse_metadata.age_value,
+            base_epigenome_replicates_with_pooled_horse_metadata.age_unit,
+            base_epigenome_replicates_with_pooled_horse_metadata.modified_age_unit,
+            base_epigenome_replicates_with_pooled_horse_metadata.extended_age,
+            base_epigenome_replicates_with_pooled_horse_metadata.short_age,
+            base_epigenome_replicates_with_pooled_horse_metadata.age_for_label,
+            base_epigenome_replicates_with_pooled_horse_metadata.experiment_type,
+            base_epigenome_replicates_with_pooled_horse_metadata.experiment_target,
+            base_epigenome_replicates_with_pooled_horse_metadata.biosample_accession,
+            base_epigenome_replicates_with_pooled_horse_metadata.data_source,
+            base_epigenome_replicates_with_pooled_horse_metadata.experiment_id,
+            base_epigenome_replicates_with_pooled_horse_metadata.replicate_id,
+            base_epigenome_replicates_with_pooled_horse_metadata.biosample_id,
+            base_epigenome_replicates_with_pooled_horse_metadata.assembly_id
+           FROM public.base_epigenome_replicates_with_pooled_horse_metadata
+          WHERE (base_epigenome_replicates_with_pooled_horse_metadata.species_name = 'Equus caballus'::text)
+        ), replicate_counts AS (
+         SELECT horse_replicates.experiment_id,
+            horse_replicates.assembly_id,
+            count(DISTINCT horse_replicates.replicate_id) AS number_of_replicates
+           FROM horse_replicates
+          GROUP BY horse_replicates.experiment_id, horse_replicates.assembly_id
+        )
+ SELECT original.species_name,
+    original.assembly_name,
+    original.base_epigenome_id,
+    original.material,
+    original.term,
+    original.term_for_label,
+    original.term_ontology,
+    original.sex,
+    original.sex_for_label,
+    original.life_stage,
+    original.life_stage_for_label,
+    original.age_value,
+    original.age_unit,
+    original.modified_age_unit,
+    original.extended_age,
+    original.short_age,
+    original.age_for_label,
+    original.experiment_type,
+    original.experiment_target,
+    original.biosample_accession,
+    original.data_source,
+    original.term_group,
+    original.number_of_replicates,
+    original.experiment_id,
+    original.assembly_id,
+    original.open_chromatin_peak,
+    original.chip_seq_gapped_peak_key,
+    original.chip_seq_narrow_peak_key,
+    original.signal_key,
+    original.biological_group,
+    original.sample_type,
+    NULL::uuid AS replicate_id,
+    NULL::uuid AS biosample_id
+   FROM public.base_epigenomes_replicates_and_files original
+  WHERE (original.species_name <> 'Equus caballus'::text)
+UNION ALL
+ SELECT DISTINCT r.species_name,
+    r.assembly_name,
+    r.base_epigenome_id,
+    r.material,
+    r.term,
+    r.term_for_label,
+    r.term_ontology,
+    r.sex,
+    r.sex_for_label,
+    r.life_stage,
+    r.life_stage_for_label,
+    r.age_value,
+    r.age_unit,
+    r.modified_age_unit,
+    r.extended_age,
+    r.short_age,
+    r.age_for_label,
+    r.experiment_type,
+    r.experiment_target,
+    r.biosample_accession,
+    r.data_source,
+    pool.tissue_group AS term_group,
+    counts.number_of_replicates,
+    r.experiment_id,
+    r.assembly_id,
+    files.open_chromatin_peak,
+    files.chip_seq_gapped_peak_key,
+    files.chip_seq_narrow_peak_key,
+    files.signal_key,
+    pool.biological_group,
+    pool.sample_type,
+    r.replicate_id,
+    r.biosample_id
+   FROM (((horse_replicates r
+     JOIN public.curated_experiment_analysis_files files USING (experiment_id, assembly_id))
+     JOIN replicate_counts counts USING (experiment_id, assembly_id))
+     LEFT JOIN public.base_epigenomes_with_pooled_horse_metadata pool ON (((pool.species_name = r.species_name) AND (pool.id = r.base_epigenome_id) AND ((pool.assembly_name)::text = (r.assembly_name)::text))));
+
+
+ALTER TABLE public.base_epigenomes_replicates_and_files_with_pooled_horse_metadata OWNER TO "ensreg-usr";
+
+--
+-- Name: VIEW base_epigenomes_replicates_and_files_with_pooled_horse_metadata; Type: COMMENT; Schema: public; Owner: ensreg-usr
+--
+
+COMMENT ON VIEW public.base_epigenomes_replicates_and_files_with_pooled_horse_metadata IS 'Original non-horse rows and horse replicate rows with files and replicate counts joined by experiment and assembly IDs.';
+
 
 --
 -- Name: bucket; Type: TABLE; Schema: public; Owner: ensreg-usr
@@ -2549,6 +3129,164 @@ CREATE VIEW public.metadata_dimensions AS
 
 
 ALTER TABLE public.metadata_dimensions OWNER TO "ensreg-usr";
+
+--
+-- Name: metadata_dimensions_with_pooled_horse_metadata; Type: VIEW; Schema: public; Owner: ensreg-usr
+--
+
+CREATE VIEW public.metadata_dimensions_with_pooled_horse_metadata AS
+ WITH base_epigenomes AS MATERIALIZED (
+         SELECT base_epigenomes.species_name,
+            base_epigenomes.assembly_name,
+            base_epigenomes.id,
+            base_epigenomes.material,
+            base_epigenomes.epigenome_name,
+            base_epigenomes.term,
+            base_epigenomes.term_for_label,
+            base_epigenomes.term_ontology,
+            base_epigenomes.sex,
+            base_epigenomes.sex_for_label,
+            base_epigenomes.life_stage,
+            base_epigenomes.life_stage_for_label,
+            base_epigenomes.extended_age,
+            base_epigenomes.age,
+            base_epigenomes.age_for_label,
+            base_epigenomes.organs,
+            base_epigenomes.systems,
+            base_epigenomes.tissue_group,
+            base_epigenomes.biological_group,
+            base_epigenomes.sample_type
+           FROM public.base_epigenomes_with_pooled_horse_metadata base_epigenomes
+        ), species AS (
+         SELECT base_epigenomes.species_name,
+            bool_or(((COALESCE(cardinality(base_epigenomes.organs), 0) > 0) OR (COALESCE(cardinality(base_epigenomes.systems), 0) > 0))) AS has_organs_or_systems
+           FROM base_epigenomes
+          GROUP BY base_epigenomes.species_name
+        ), assemblies AS (
+         SELECT base_epigenomes.species_name,
+            array_agg(DISTINCT base_epigenomes.assembly_name) AS assemblies
+           FROM base_epigenomes
+          GROUP BY base_epigenomes.species_name
+        ), base_epigenome_terms AS (
+         SELECT DISTINCT base_epigenomes.species_name,
+            base_epigenomes.term,
+            base_epigenomes.term_ontology
+           FROM base_epigenomes
+        ), base_epigeome_age AS (
+         SELECT DISTINCT base_epigenomes.species_name,
+            base_epigenomes.age_for_label AS age,
+            base_epigenomes.extended_age
+           FROM base_epigenomes
+          WHERE (base_epigenomes.age IS NOT NULL)
+        ), base_epigenome_organ AS (
+         SELECT DISTINCT base_epigenomes.species_name,
+            unnest(base_epigenomes.organs) AS organ
+           FROM base_epigenomes
+        ), base_epigenome_system AS (
+         SELECT DISTINCT base_epigenomes.species_name,
+            unnest(base_epigenomes.systems) AS system
+           FROM base_epigenomes
+        ), base_epigenome_tissue_group AS (
+         SELECT DISTINCT base_epigenomes.species_name,
+            base_epigenomes.tissue_group
+           FROM base_epigenomes
+        ), base_epigenome_biological_group AS (
+         SELECT DISTINCT base_epigenomes.species_name,
+            base_epigenomes.biological_group
+           FROM base_epigenomes
+          WHERE (base_epigenomes.biological_group IS NOT NULL)
+        ), base_epigenome_sample_type AS (
+         SELECT DISTINCT base_epigenomes.species_name,
+            base_epigenomes.sample_type
+           FROM base_epigenomes
+          WHERE (base_epigenomes.sample_type IS NOT NULL)
+        ), filter_menu AS (
+         SELECT DISTINCT base_epigenomes.species_name,
+                CASE
+                    WHEN ((base_epigenomes.organs IS NULL) AND (base_epigenomes.systems IS NULL)) THEN (json_build_array(json_build_array('term'), json_build_array('tissue_group'), json_build_array('biological_group'), json_build_array('sample_type'), json_build_array('sex'), json_build_array('life_stage'), json_build_array('material')))::jsonb
+                    ELSE (json_build_array(json_build_array('term'), json_build_array('tissue_group'), json_build_array('biological_group'), json_build_array('sample_type'), json_build_array('organs'), json_build_array('systems'), json_build_array('sex'), json_build_array('life_stage'), json_build_array('material')))::jsonb
+                END AS filter_layout
+           FROM base_epigenomes
+        ), collapsible AS (
+         SELECT DISTINCT base_epigenomes.species_name,
+            (json_build_array('sex', 'life_stage', 'age'))::jsonb AS dimensions
+           FROM base_epigenomes
+        ), filterable AS (
+         SELECT DISTINCT base_epigenomes.species_name,
+                CASE
+                    WHEN ((base_epigenomes.organs IS NULL) AND (base_epigenomes.systems IS NULL)) THEN (json_build_array('material', 'tissue_group', 'biological_group', 'sample_type', 'sex', 'term', 'life_stage'))::jsonb
+                    ELSE (json_build_array('material', 'tissue_group', 'biological_group', 'sample_type', 'sex', 'term', 'life_stage', 'organs', 'systems'))::jsonb
+                END AS dimensions
+           FROM base_epigenomes
+        ), sortable AS (
+         SELECT DISTINCT base_epigenomes.species_name,
+                CASE
+                    WHEN ((base_epigenomes.organs IS NULL) AND (base_epigenomes.systems IS NULL)) THEN (json_build_array('term', 'tissue_group', 'biological_group', 'sample_type', 'life_stage', 'sex', 'material'))::jsonb
+                    ELSE (json_build_array('tissue_group', 'biological_group', 'sample_type', 'organs', 'life_stage', 'sex', 'material', 'term', 'systems'))::jsonb
+                END AS dimensions
+           FROM base_epigenomes
+        ), zero_counts_visible AS (
+         SELECT DISTINCT base_epigenomes.species_name,
+                CASE
+                    WHEN ((base_epigenomes.organs IS NULL) AND (base_epigenomes.systems IS NULL)) THEN (json_build_array('material'))::jsonb
+                    ELSE (json_build_array('material', 'systems'))::jsonb
+                END AS dimensions
+           FROM base_epigenomes
+        ), species_dimensions AS (
+         SELECT json_build_object('species_name', species.species_name, 'assemblies', ( SELECT assemblies.assemblies
+                   FROM assemblies
+                  WHERE (assemblies.species_name = species.species_name)), 'ui_spec', json_build_object('filter_layout', ( SELECT filter_menu.filter_layout
+                   FROM filter_menu
+                  WHERE (filter_menu.species_name = species.species_name)), 'table_layout',
+                CASE
+                    WHEN species.has_organs_or_systems THEN json_build_array('biological_group', 'tissue_group', 'systems', 'organs', 'term', 'life_stage', 'age', 'sex', 'sample_type', 'material')
+                    ELSE json_build_array('biological_group', 'tissue_group', 'term', 'life_stage', 'age', 'sex', 'sample_type', 'material')
+                END, 'optional',
+                CASE
+                    WHEN species.has_organs_or_systems THEN json_build_array('organs', 'systems', 'tissue_group', 'material')
+                    ELSE json_build_array('tissue_group', 'material')
+                END, 'deprecated', json_build_array('tissue_group'), 'collapsible', ( SELECT collapsible.dimensions
+                   FROM collapsible
+                  WHERE (collapsible.species_name = species.species_name)), 'default_collapsed_by', json_build_array('age', 'sex'), 'filterable', ( SELECT filterable.dimensions
+                   FROM filterable
+                  WHERE (filterable.species_name = species.species_name)), 'sortable', ( SELECT sortable.dimensions
+                   FROM sortable
+                  WHERE (sortable.species_name = species.species_name)), 'zero_counts_visible', ( SELECT zero_counts_visible.dimensions
+                   FROM zero_counts_visible
+                  WHERE (zero_counts_visible.species_name = species.species_name))), 'dimensions', json_build_object('material', json_build_object('name', 'Biosample material', 'type', 'categorical', 'values', ( SELECT json_agg(DISTINCT b.material) AS json_agg
+                   FROM base_epigenomes b
+                  WHERE (b.species_name = species.species_name)), 'default_set', json_build_object('type', 'exclude', 'values', json_build_array())), 'sex', json_build_object('name', 'Sex', 'type', 'categorical', 'values', ( SELECT json_agg(DISTINCT b.sex) AS json_agg
+                   FROM base_epigenomes b
+                  WHERE (b.species_name = species.species_name)), 'default_set', json_build_object('type', 'exclude', 'values', json_build_array())), 'term', json_build_object('name', 'Biosample term', 'type', 'categorical_with_ontology', 'values', ( SELECT json_agg(json_build_object('value', t.term, 'ontology', json_build_object('curie', replace(t.term_ontology, '_'::text, ':'::text), 'url', concat('https://purl.obolibrary.org/obo/', t.term_ontology)))) AS json_agg
+                   FROM base_epigenome_terms t
+                  WHERE (t.species_name = species.species_name)), 'default_set', json_build_object('type', 'exclude', 'values', json_build_array())), 'life_stage', json_build_object('name', 'Life stage', 'type', 'categorical', 'values', ( SELECT json_agg(DISTINCT b.life_stage) AS json_agg
+                   FROM base_epigenomes b
+                  WHERE (b.species_name = species.species_name)), 'default_set', json_build_object('type', 'exclude', 'values', json_build_array())), 'age', json_build_object('name', 'Age', 'type', 'categorical_with_description', 'values', ( SELECT json_agg(json_build_object('value', a.age, 'description', a.extended_age)) AS json_agg
+                   FROM base_epigeome_age a
+                  WHERE (a.species_name = species.species_name)), 'default_set', json_build_object('type', 'exclude', 'values', json_build_array())), 'organs', json_build_object('name', 'Organ', 'type', 'categorical_with_ontology', 'values', ( SELECT json_agg(json_build_object('value', o.organ, 'ontology', json_build_object('curie', NULL::unknown, 'url', NULL::unknown))) AS json_agg
+                   FROM base_epigenome_organ o
+                  WHERE (o.species_name = species.species_name)), 'default_set', json_build_object('type', 'exclude', 'values', json_build_array())), 'systems', json_build_object('name', 'System', 'type', 'categorical_with_ontology', 'values', ( SELECT json_agg(json_build_object('value', s.system, 'ontology', json_build_object('curie', NULL::unknown, 'url', NULL::unknown))) AS json_agg
+                   FROM base_epigenome_system s
+                  WHERE (s.species_name = species.species_name)), 'default_set', json_build_object('type', 'exclude', 'values', json_build_array())), 'tissue_group', json_build_object('name', 'Tissue group', 'type', 'categorical_with_ontology', 'values', ( SELECT json_agg(json_build_object('value', t.tissue_group, 'ontology', json_build_object('curie', NULL::unknown, 'url', NULL::unknown))) AS json_agg
+                   FROM base_epigenome_tissue_group t
+                  WHERE (t.species_name = species.species_name)), 'default_set', json_build_object('type', 'exclude', 'values', json_build_array())), 'biological_group', json_build_object('name', 'Biological group', 'type', 'categorical_with_ontology', 'values', ( SELECT json_agg(json_build_object('value', c.biological_group, 'ontology', json_build_object('curie', NULL::text, 'url', NULL::text)) ORDER BY c.biological_group) AS json_agg
+                   FROM base_epigenome_biological_group c
+                  WHERE (c.species_name = species.species_name)), 'default_set', json_build_object('type', 'exclude', 'values', json_build_array())), 'sample_type', json_build_object('name', 'Sample type', 'type', 'categorical', 'values', ( SELECT json_agg(c.sample_type ORDER BY c.sample_type) AS json_agg
+                   FROM base_epigenome_sample_type c
+                  WHERE (c.species_name = species.species_name)), 'default_set', json_build_object('type', 'exclude', 'values',
+                CASE
+                    WHEN (EXISTS ( SELECT 1
+                       FROM base_epigenome_sample_type c
+                      WHERE ((c.species_name = species.species_name) AND (c.sample_type = 'cancer cell line'::text)))) THEN json_build_array('cancer cell line')
+                    ELSE json_build_array()
+                END)))) AS payload
+           FROM species
+        )
+ SELECT jsonb_pretty((json_agg(species_dimensions.payload))::jsonb) AS species_dimensions
+   FROM species_dimensions;
+
+
+ALTER TABLE public.metadata_dimensions_with_pooled_horse_metadata OWNER TO "ensreg-usr";
 
 --
 -- Name: metadata_override; Type: TABLE; Schema: public; Owner: ensreg-usr
@@ -4443,5 +5181,5 @@ ALTER TABLE ONLY public.track
 -- PostgreSQL database dump complete
 --
 
-\unrestrict bXkDyct6HKMCMT1RR7CShbuQuKLw4S0fcSaHwAc5xJpc77s1p7FOf7WsBfO7cvj
+\unrestrict TSvhLlMfbQcFrwygTofcVeAqcvgSY0Eg0cGZncZes3C2axg92KiG5OP87VJ3wG0
 
